@@ -1,0 +1,33 @@
+#!/usr/bin/env bpftrace
+/*
+ * ioctl-gpu.bt — frequency and latency of ioctl() calls, the last host->GPU
+ * choke point.
+ *
+ * An inference server submits work to the NVIDIA/AMD driver almost entirely
+ * through ioctl() on /dev/nvidia* or /dev/dri/*. A spike in ioctl latency is
+ * the host stalling the GPU submission path (lock contention, driver, a busy
+ * CPU) — invisible to Nsight/rocprof, which only see the GPU once work lands.
+ *
+ * bpftrace can't cheaply map an fd back to the GPU device, so focus the trace
+ * on your server's PID; the call mix there is dominated by GPU ioctls.
+ *
+ * Companion to https://lecompute.fr/kernel-perf/ebpf-perf-inference-llm/
+ * Run:  sudo bpftrace ioctl-gpu.bt $(pidof your-inference-server)
+ *       sudo bpftrace ioctl-gpu.bt        # no arg = all processes
+ */
+
+tracepoint:syscalls:sys_enter_ioctl
+/$1 == 0 || pid == $1/
+{
+    @start[tid] = nsecs;
+    @calls[comm] = count();
+}
+
+tracepoint:syscalls:sys_exit_ioctl
+/@start[tid]/
+{
+    @ioctl_us[comm] = hist((nsecs - @start[tid]) / 1000);
+    delete(@start[tid]);
+}
+
+END { clear(@start); }

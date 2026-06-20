@@ -1,0 +1,26 @@
+#!/usr/bin/env bpftrace
+/*
+ * iolatency.bt — block-I/O latency histogram (mirrors BCC biolatency).
+ *
+ * Measures the real device service time, not the page-cache-hit path. Long
+ * tails mean the disk (model paging, dataset/checkpoint reads) is stalling the
+ * pipeline while the GPU waits. Pair with pagefault.bt: major faults explain
+ * *why* the reads happen, this shows *how slow* they are.
+ *
+ * Companion to https://lecompute.fr/kernel-perf/ebpf-perf-inference-llm/
+ * Run:  sudo bpftrace iolatency.bt
+ */
+
+tracepoint:block:block_rq_issue
+{
+    @start[args->dev, args->sector] = nsecs;
+}
+
+tracepoint:block:block_rq_complete
+/@start[args->dev, args->sector]/
+{
+    @usecs = hist((nsecs - @start[args->dev, args->sector]) / 1000);
+    delete(@start[args->dev, args->sector]);
+}
+
+END { clear(@start); }

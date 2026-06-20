@@ -1,0 +1,29 @@
+#!/usr/bin/env bpftrace
+/*
+ * net-admission.bt — latency of recv() on the request socket.
+ *
+ * How long the server blocks waiting for the next request to arrive. If this is
+ * where the time goes, the bottleneck is upstream — client, load balancer,
+ * network — and adding GPUs will not help. Useful to rule the GPU in or out
+ * before you go deeper.
+ *
+ * Companion to https://lecompute.fr/kernel-perf/ebpf-perf-inference-llm/
+ * Run:  sudo bpftrace net-admission.bt $(pidof your-inference-server)
+ */
+
+tracepoint:syscalls:sys_enter_recvfrom,
+tracepoint:syscalls:sys_enter_recvmsg
+/$1 == 0 || pid == $1/
+{
+    @start[tid] = nsecs;
+}
+
+tracepoint:syscalls:sys_exit_recvfrom,
+tracepoint:syscalls:sys_exit_recvmsg
+/@start[tid]/
+{
+    @recv_us[comm] = hist((nsecs - @start[tid]) / 1000);
+    delete(@start[tid]);
+}
+
+END { clear(@start); }

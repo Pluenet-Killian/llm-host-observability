@@ -1,0 +1,33 @@
+#!/usr/bin/env bpftrace
+/*
+ * runqlat.bt — run-queue latency histogram.
+ *
+ * How long runnable threads wait for a CPU before they actually run. If this
+ * has a long tail while your GPU sits at 30%, the host scheduler — not the GPU —
+ * is the bottleneck: the process that feeds the GPU is starved of CPU time.
+ *
+ * Companion to https://lecompute.fr/kernel-perf/ebpf-perf-inference-llm/
+ * Run:  sudo bpftrace runqlat.bt     (Ctrl-C to print the histogram)
+ */
+
+tracepoint:sched:sched_wakeup,
+tracepoint:sched:sched_wakeup_new
+{
+    @qenter[args->pid] = nsecs;
+}
+
+tracepoint:sched:sched_switch
+{
+    // A thread leaving the CPU while still runnable is immediately re-queued.
+    if (args->prev_state == 0) {
+        @qenter[args->prev_pid] = nsecs;
+    }
+
+    $enq = @qenter[args->next_pid];
+    if ($enq) {
+        @runq_us = hist((nsecs - $enq) / 1000);
+        delete(@qenter[args->next_pid]);
+    }
+}
+
+END { clear(@qenter); }

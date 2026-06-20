@@ -1,0 +1,34 @@
+#!/usr/bin/env bpftrace
+/*
+ * pagefault.bt — page faults per process, isolating the MAJOR (disk-backed) ones.
+ *
+ * A model loaded with mmap (llama.cpp's default) pages in on demand. Under
+ * memory pressure the kernel evicts model pages; the next access is a *major*
+ * fault served from flash/NVMe (~tens of us to ms) instead of compute at HBM
+ * speed. That is silent thrashing.
+ *
+ * Note: tracepoint:exceptions:page_fault_user counts ALL user faults (major +
+ * minor). The perf software:major-faults event isolates the disk-backed ones —
+ * which is what actually stalls inference. We print both so you can see the ratio.
+ *
+ * Companion to https://lecompute.fr/kernel-perf/ebpf-perf-inference-llm/
+ * Run:  sudo bpftrace pagefault.bt
+ */
+
+software:major-faults:1
+{
+    @major[comm, pid] = count();
+}
+
+tracepoint:exceptions:page_fault_user
+{
+    @all_user[comm, pid] = count();
+}
+
+interval:s:5
+{
+    time("\n%H:%M:%S  major (disk-backed) faults by process — the ones that stall:\n");
+    print(@major);
+    clear(@major);
+    clear(@all_user);
+}
